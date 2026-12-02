@@ -9,6 +9,7 @@ const { chromium } = require('playwright'); const path = require('path');
   p.on('pageerror', (e) => console.log('[pageerror]', e.message));
   await p.goto('file://' + path.join(P, 'preview', 'index.html') + '?render=1');
   await p.evaluate(() => window.READY);
+  await p.evaluate(() => { if (window.PT) window.PT.NOCINEMA = true; }); // skip the slow cinema grade/blur while linting
   const issues = await p.evaluate(() => window.lintProject(0.1));
   await b.close();
   const errs = issues.filter((i) => !i.warn), warns = issues.filter((i) => i.warn);

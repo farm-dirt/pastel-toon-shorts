@@ -139,3 +139,17 @@ bulb, heart, phone, chest, cup — or custom ones in `custom.js`:
 Top-level `"cta": {"s", "e", "tap", "text", "y"}` = the silent subscribe button (screen space, drawn after
 captions): pops in at `s`, a hand taps it `tap` s later and it reads SUBSCRIBED, gone at `e`. Default
 text "Subscribe for more", y 1440 (above the bottom YouTube UI). Place it mid-video, never at the end.
+
+## Cinema look and reference-style camera (user request, 2 Dec 2026; opt-in, default look unchanged)
+- `"look": "cinema"` in project.json: soft key light + core shadow on every shape, coloured irises with two catch-lights,
+  richer outfit/hair colours (`CINEMA` table in characters.js), fabric folds, blurred background (depth of field), lens
+  breathing, teal/warm grade, bloom and film grain. It stays 2D: it is not photoreal or true 3D. Omit it for the flat look.
+- `"captionStagger": 0.02` (default 0.06): seconds between words popping in. Low values stop long captions arriving late.
+- **Camera coverage** (`tools/camera_plan.py PROJECT_DIR [intensity] [gentle ids] [keep ids]`): copies how a reference
+  Short's camera cuts, not its art. Cuts land on caption starts (>= 1.15 s apart, shots <= 2.3 s); each cut changes the
+  angle (close, wide, low tilt, high tilt, over-the-shoulder with a pillar/stone sliding past the lens); every shot pushes
+  in ~6 %; hard cuts only. It re-plans from `project.nocam.json` (backup of your hand-set cameras), so re-running is safe.
+  Run after the shot plan, then build + lint. A failing scene goes in `gentle` (base framing, keeps cuts) or `keep`
+  (original camera: walking/tracking shots, where the camera must follow the actor).
+- lint.js turns the cinema grade off while linting (layout does not depend on it), so lint stays ~20 s.
+- Camera-only snap cuts inside one scene: key `"ease": "snap"` on the first key of the next angle (holds, then jumps).

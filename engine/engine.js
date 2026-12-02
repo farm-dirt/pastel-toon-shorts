@@ -135,6 +135,7 @@
         cam.zoom *= 1 + (fx.amp || 0.15) * Math.exp(-10 * d) * Math.cos(25 * d);
       }
     }
+    if (PT.CINEMA) cam.zoom *= 1 + 0.008 * Math.sin((scene.start + lt) * 1.1); // cinema lens breathing
     return cam;
   }
   function applyCamera(ctx, cam) {
@@ -458,7 +459,8 @@
   function gradeWorld(ctx, tone) {
     if (!tone.desat && !tone.tintA) return;
     ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
-    if (tone.desat) { ctx.globalCompositeOperation = 'saturation'; ctx.globalAlpha = tone.desat; ctx.fillStyle = '#808080'; ctx.fillRect(0, 0, W, H); }
+    const ds = PT.CINEMA ? tone.desat * 0.3 : tone.desat; // cinema keeps colour rich
+    if (ds) { ctx.globalCompositeOperation = 'saturation'; ctx.globalAlpha = ds; ctx.fillStyle = '#808080'; ctx.fillRect(0, 0, W, H); }
     if (tone.tintA) { ctx.globalCompositeOperation = 'multiply'; ctx.globalAlpha = tone.tintA; ctx.fillStyle = tone.tint; ctx.fillRect(0, 0, W, H); }
     ctx.restore();
   }
@@ -470,8 +472,10 @@
     ctx.save();
     const cam = cameraAt(scene, lt, project);
     applyCamera(ctx, cam);
+    if (PT.CINEMA) ctx.filter = 'blur(2px)'; // cinema depth of field: the world sits a little out of focus, actors stay sharp
     PT.drawBG(ctx, scene.location, gt);
     if (project.custom && project.custom.bg && project.custom.bg[scene.location]) project.custom.bg[scene.location](ctx, gt, lt);
+    ctx.filter = 'none';
     const tone = toneOf(project, scene);
     gradeWorld(ctx, tone);
     if (scene.ambient) drawAmbient(ctx, scene.ambient, gt);
@@ -576,6 +580,33 @@
     ctx.drawImage(drawScene._vig[vk], 0, 0);
   }
 
+  // ---------- cinema finish: colour grade, bloom and film grain (under the captions and CTA) ----------
+  let GRAIN = null, BLOOM = null;
+  const mkCanvas = (w, h) => (typeof OffscreenCanvas !== 'undefined') ? new OffscreenCanvas(w, h) : Object.assign(document.createElement('canvas'), { width: w, height: h });
+  function cinemaPost(ctx, t) {
+    if (!GRAIN) {
+      GRAIN = mkCanvas(256, 256);
+      const gx = GRAIN.getContext('2d'), id = gx.createImageData(256, 256);
+      for (let i = 0; i < 256 * 256; i++) { const v = 128 + (hash(i * 0.37 + 1.3) - 0.5) * 120; id.data[i * 4] = id.data[i * 4 + 1] = id.data[i * 4 + 2] = v; id.data[i * 4 + 3] = 255; }
+      gx.putImageData(id, 0, 0);
+    }
+    if (!BLOOM) BLOOM = mkCanvas(W / 4, H / 4); // bloom at quarter size: same glow, a fraction of the cost
+    const bx = BLOOM.getContext('2d'); bx.setTransform(1, 0, 0, 1, 0, 0); bx.clearRect(0, 0, W / 4, H / 4);
+    bx.filter = 'blur(4px)'; bx.drawImage(ctx.canvas, 0, 0, W / 4, H / 4); bx.filter = 'none';
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+    // colour grade: teal in the shadows, warm light at the bottom (soft-light keeps skin natural)
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, 'rgba(36,118,140,0.5)'); g.addColorStop(0.5, 'rgba(120,110,150,0)'); g.addColorStop(1, 'rgba(255,150,96,0.42)');
+    ctx.globalCompositeOperation = 'soft-light'; ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    // bloom: glow around lights, windows and lightning
+    ctx.globalCompositeOperation = 'screen'; ctx.globalAlpha = 0.22; ctx.drawImage(BLOOM, 0, 0, W, H);
+    // film grain: deterministic per frame (same frame always gives the same grain)
+    const ox = (Math.floor(t * 24) * 37) % 256, oy = (Math.floor(t * 24) * 61) % 256;
+    ctx.globalCompositeOperation = 'overlay'; ctx.globalAlpha = 0.16;
+    ctx.translate(-ox, -oy); ctx.fillStyle = ctx.createPattern(GRAIN, 'repeat'); ctx.fillRect(0, 0, W + 256, H + 256);
+    ctx.restore();
+  }
+
   // ---------- transitions ----------
   let OFF = null;
   function offscreen() {
@@ -630,7 +661,7 @@
     words.forEach((w, i) => {
       const hl = /\*/.test(w), txt = w.replace(/\*/g, '');
       // each word pops in 0.06 s after the previous one (easeOutBack)
-      const kw = EASE.back(clamp01((age - i * 0.06) / 0.14));
+      const kw = EASE.back(clamp01((age - i * (project.captionStagger ?? 0.06)) / 0.12));
       if (kw > 0.01) {
         ctx.save(); ctx.translate(x + widths[i] / 2, 0); ctx.scale(kw, kw);
         ctx.lineWidth = size * 0.22; ctx.strokeStyle = PT.INK; ctx.strokeText(txt, -widths[i] / 2, 0);
@@ -683,6 +714,7 @@
   function renderFrame(ctx, project, t) {
     PT._heads = [];
     FLOW = project.flow !== false;
+    PT.CINEMA = project.look === 'cinema' && !PT.NOCINEMA; // lint.js sets NOCINEMA: layout does not depend on the grade
     ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
     const S = project.scenes, i = sceneAt(project, t), sc = S[i];
@@ -694,6 +726,7 @@
       const drawB = (c) => drawScene(c, project, sc, t);
       TRANS[tr](ctx, drawA, drawB, u);
     } else drawScene(ctx, project, sc, t);
+    if (PT.CINEMA) cinemaPost(ctx, t);
     drawCaption(ctx, project, t);
     if (project.cta) drawCTA(ctx, project.cta, t);
     ctx.restore();

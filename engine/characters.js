@@ -4,6 +4,24 @@
 // Style rules: thick even INK outline, flat fills, big head, thin limbs, dot pupils in big whites.
 (function (G) {
   const INK = '#2b1d1a';
+  // ---------- CINEMA look (opt-in: project.look === 'cinema') ----------
+  // Softer, warmer ink; richer skin, hair and clothes; shading, highlights and iris detail.
+  const INK_C = '#3d2a26';
+  let CIN = false, CUR_H = 1;
+  const CINEMA = {
+    toby:    { skin: '#fbcfa8', blush: '#f29a86', eye: '#2f7fa6', eyeHi: '#8fd0ee',
+               hair: { type: 'tuft', color: '#f5822e', hi: '#ffc57f', sh: '#b5461b' },
+               top: { type: 'sweater', color: '#f6b63c', trim: '#fff7e0' }, bottom: '#2b7f8c', shoe: '#6b3a24' },
+    nan:     { skin: '#f6cba6', blush: '#f0a08c', eye: '#6b5a9a', eyeHi: '#c2b4ee',
+               hair: { type: 'bun', color: '#e6e2f4', hi: '#ffffff', sh: '#9b93bd' },
+               top: { type: 'cardigan', color: '#7dc04e', trim: '#fff2cc' }, bottom: '#d9506c', shoe: '#7b3d7e' },
+    bramble: { skin: '#e4a577', blush: '#d9866f', eye: '#5a4330', eyeHi: '#b48a64',
+               hair: { type: 'flattop', color: '#3f2a20', hi: '#8a6149', sh: '#21140e' },
+               top: { type: 'apron', color: '#fbf6ea', body: '#4f9fe0', trim: '#f6f1e4' }, bottom: '#4a4e8c', shoe: '#2a2326' },
+    pip:     { skin: '#d99b6e', blush: '#c46f56', eye: '#3f7a3f', eyeHi: '#9ad08a',
+               hair: { type: 'cap', color: '#e8443d', tuft: '#2d2320', hi: '#ff8c7e', sh: '#a3211d' },
+               top: { type: 'tee', color: '#7460f2', trim: '#ffd43b' }, bottom: '#efe0b6', shoe: '#e8443d' },
+  };
 
   // ---------- ORIGINAL CAST ----------
   const CAST = {
@@ -83,16 +101,30 @@
   }
 
   function fillStroke(ctx, fill, lw) {
-    if (fill) { ctx.fillStyle = fill; ctx.fill(); }
-    ctx.lineWidth = lw; ctx.strokeStyle = INK; ctx.stroke();
+    if (fill) { ctx.fillStyle = fill; ctx.fill(); if (CIN) shadeLast(ctx); }
+    ctx.lineWidth = lw; ctx.strokeStyle = CIN ? INK_C : INK; ctx.stroke();
+  }
+  // cinema: soft key light from the top-left and a core shadow, clipped to the shape just filled
+  function shadeLast(ctx) {
+    const s = CUR_H, g = ctx.createLinearGradient(-s * 0.3, -s * 0.9, s * 0.3, s * 0.05);
+    g.addColorStop(0, 'rgba(255,250,235,0.42)'); g.addColorStop(0.45, 'rgba(255,250,235,0)');
+    g.addColorStop(0.8, 'rgba(60,30,50,0.10)'); g.addColorStop(1, 'rgba(60,25,45,0.30)');
+    ctx.save(); ctx.clip(); ctx.fillStyle = g; ctx.fillRect(-s * 2, -s * 2, s * 4, s * 4); ctx.restore();
   }
 
   function limb(ctx, pts, color, w, lw) {
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
-    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
-    ctx.strokeStyle = INK; ctx.lineWidth = w + lw * 2; ctx.stroke();
+    const trace = (dx, dy) => {
+      ctx.beginPath(); ctx.moveTo(pts[0][0] + dx, pts[0][1] + dy);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0] + dx, pts[i][1] + dy);
+    };
+    trace(0, 0);
+    ctx.strokeStyle = CIN ? INK_C : INK; ctx.lineWidth = w + lw * 2; ctx.stroke();
     ctx.strokeStyle = color; ctx.lineWidth = w; ctx.stroke();
+    if (CIN) { // cinema: light-side highlight and a darker core on the shadow side
+      trace(-w * 0.2, -w * 0.2); ctx.strokeStyle = 'rgba(255,246,225,0.42)'; ctx.lineWidth = w * 0.32; ctx.stroke();
+      trace(w * 0.18, w * 0.2); ctx.strokeStyle = 'rgba(60,25,45,0.22)'; ctx.lineWidth = w * 0.35; ctx.stroke();
+    }
   }
 
   function ellipse(ctx, x, y, rx, ry, rot) {
@@ -100,11 +132,13 @@
   }
 
   function drawCharacter(ctx, id, x, y, heightPx, poseIn) {
-    const C = CAST[id]; if (!C) throw new Error('unknown character ' + id);
+    CIN = !!(G.PT && G.PT.CINEMA); CUR_H = heightPx;
+    const base = CAST[id]; if (!base) throw new Error('unknown character ' + id);
+    const C = CIN ? Object.assign({}, base, CINEMA[id]) : base;
     const P = Object.assign({}, DEF_POSE, poseIn || {});
     const F = Object.assign({}, FACES[P.face] || FACES.neutral);
     const H = heightPx * C.rel;
-    const lw = Math.max(2.5, heightPx * 0.0105);
+    const lw = Math.max(2.5, heightPx * (CIN ? 0.0062 : 0.0105));
     const side = P.view === 'side';
     const headH = C.head * H, headW = headH * C.headW;
     const legLen = C.leg * H;
@@ -158,7 +192,7 @@
       const hx = ex + dx * Math.sin(a2) * L2, hy = ey + Math.cos(a2) * L2;
       return [[sx, shY + limbW * 0.6], [ex, ey], [hx, hy]];
     };
-    const sleeve = C.top.type === 'apron' ? '#f3efe6' : C.top.color;
+    const sleeve = C.top.body || (C.top.type === 'apron' ? '#f3efe6' : C.top.color);
     const drawArm = (sgn, arm) => {
       const p = armPts(sgn, arm);
       // record the hand position in CANVAS pixels so props can be held
@@ -194,7 +228,7 @@
       ctx.quadraticCurveTo(-sw / 2, shY, -sw / 2 + r, shY);
     }
     ctx.closePath();
-    const torsoFill = C.top.type === 'apron' ? '#f3efe6' : C.top.color;
+    const torsoFill = C.top.body || (C.top.type === 'apron' ? '#f3efe6' : C.top.color);
     fillStroke(ctx, torsoFill, lw);
     // clothing details
     ctx.lineWidth = lw * 0.8; ctx.strokeStyle = INK;
@@ -218,6 +252,13 @@
       ctx.beginPath(); ctx.rect(-hw / 2 + 1, shY + torsoH * 0.45, hw - 2, torsoH * 0.14); ctx.fill(); ctx.stroke();
     }
 
+    if (CIN) { // cinema: soft fabric folds
+      ctx.lineCap = 'round'; ctx.lineWidth = lw * 0.55; ctx.strokeStyle = 'rgba(50,25,40,0.32)';
+      for (const k of [-0.3, 0.05, 0.36]) {
+        ctx.beginPath(); ctx.moveTo(k * sw, shY + torsoH * 0.3);
+        ctx.quadraticCurveTo(k * sw * 1.2, shY + torsoH * 0.6, k * sw * 0.85, shY + torsoH * 0.92); ctx.stroke();
+      }
+    }
     // ---- neck + head ----
     limb(ctx, [[side ? sw * 0.05 : 0, shY + 2], [side ? sw * 0.05 : 0, shY - headH * 0.12]], C.skin, limbW * 1.25, lw);
     ctx.save();
@@ -236,6 +277,20 @@
     return { hands, headBox };
   }
 
+  // cinema: strands in a darker tone and a highlight sweep on top of the hair
+  function hairDetail(ctx, hr, w, h, lw) {
+    const hi = hr.hi || '#ffffff', sh = hr.sh || 'rgba(60,25,45,0.5)';
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = sh; ctx.lineWidth = lw * 0.55; ctx.globalAlpha = 0.7;
+    for (let i = -2; i <= 2; i++) {
+      ctx.beginPath(); ctx.moveTo(i * w * 0.14, -h * 0.58);
+      ctx.quadraticCurveTo(i * w * 0.2, -h * 0.38, i * w * 0.27, -h * 0.2); ctx.stroke();
+    }
+    ctx.globalAlpha = 0.8; ctx.strokeStyle = hi; ctx.lineWidth = lw * 0.9;
+    ctx.beginPath(); ctx.arc(-w * 0.08, -h * 0.5, w * 0.3, -2.5, -1.7); ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+
   function drawHead(ctx, C, F, P, w, h, lw, side) {
     const fwd = side ? w * 0.2 : 0;
     // ears (behind head)
@@ -246,6 +301,7 @@
       ellipse(ctx, ex, h * 0.04, er * 0.62, er, s * 0.15);
       fillStroke(ctx, C.skin, lw);
       ctx.beginPath(); ctx.arc(ex + (side ? 0 : s * er * 0.08), h * 0.05, er * 0.38, -1.2, 1.2); ctx.lineWidth = lw * 0.7; ctx.stroke();
+      if (CIN) { ellipse(ctx, ex + (side ? 0 : s * er * 0.1), h * 0.05, er * 0.3, er * 0.5); ctx.fillStyle = 'rgba(214,120,110,0.45)'; ctx.fill(); }
     }
     // back hair (bun)
     const hr = C.hair;
@@ -321,7 +377,18 @@
       const pr = Math.max(lw * 0.9, eyeR * 0.2 * (F.pupil || 1));
       const px = ex + (side ? rx * 0.35 : 0) + lx * rx * 0.5, py = eyeY + ly * ry * 0.5;
       const lid = Math.max(F.lid || 0, P.blink, P.squint || 0);
-      if (lid < 0.92) { ellipse(ctx, px, py + ry * lid * 0.3, pr, pr); ctx.fillStyle = INK; ctx.fill(); }
+      if (lid < 0.92) {
+        const qy = py + ry * lid * 0.3;
+        if (CIN) { // cinema eye: coloured iris with depth, dark pupil, two catch-lights
+          const ir = rx * 0.66;
+          const ig = ctx.createRadialGradient(px, qy, ir * 0.15, px, qy, ir);
+          ig.addColorStop(0, C.eyeHi || C.eye); ig.addColorStop(1, C.eye);
+          ellipse(ctx, px, qy, ir, Math.min(ir, ry * 0.95)); ctx.fillStyle = ig; ctx.fill();
+          ellipse(ctx, px, qy, pr * 1.1, pr * 1.1); ctx.fillStyle = INK_C; ctx.fill();
+          ellipse(ctx, px - ir * 0.34, qy - ir * 0.36, ir * 0.24, ir * 0.24); ctx.fillStyle = '#ffffff'; ctx.fill();
+          ellipse(ctx, px + ir * 0.3, qy + ir * 0.32, ir * 0.1, ir * 0.1); ctx.fill();
+        } else { ellipse(ctx, px, qy, pr, pr); ctx.fillStyle = INK; ctx.fill(); }
+      }
       if (lid > 0.02) { // eyelid
         ctx.save(); ellipse(ctx, ex, eyeY, rx, ry); ctx.clip();
         ctx.fillStyle = C.skin; ctx.fillRect(ex - rx - 2, eyeY - ry - 2, rx * 2 + 4, ry * 2 * lid + 2);
