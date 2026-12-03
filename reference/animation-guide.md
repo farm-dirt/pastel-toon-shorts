@@ -153,3 +153,14 @@ text "Subscribe for more", y 1440 (above the bottom YouTube UI). Place it mid-vi
   (original camera: walking/tracking shots, where the camera must follow the actor).
 - lint.js turns the cinema grade off while linting (layout does not depend on it), so lint stays ~20 s.
 - Camera-only snap cuts inside one scene: key `"ease": "snap"` on the first key of the next angle (holds, then jumps).
+
+## Rich look (Dec 2026 user request: "make everything more detailed, every colour has depth") — the default for new shorts
+- `"look": "rich"` = everything in the cinema look PLUS per-shape depth on every solid fill (characters, props,
+  backgrounds, custom.js drawings): key light top-left, core shadow on the far side, soft inner-edge occlusion,
+  warm bounce light along the bottom, and a fine cloth/grain texture (skin and pure white are not textured).
+  Eyes get a dark limbal ring, iris fibres, a lower iris glow, a lid shadow and lashes; sweaters get hem ribbing.
+- It works by watching each path as it is built, so custom props need no changes: fill with a solid colour
+  (`ctx.fill()` after a path) and the depth is added. Gradients, rgba fills and `fillRect` are left alone, so draw big
+  surfaces (walls, floors) as separate filled planks/panels if they should get depth too.
+- The background is drawn on its own layer and blurred once (cinema and rich). Never set `ctx.filter` while drawing
+  many shapes: it blurs each shape separately (~9 s a frame instead of ~0.35 s).

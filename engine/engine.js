@@ -469,13 +469,25 @@
   // ---------- one scene into ctx ----------
   function drawScene(ctx, project, scene, gt) {
     const lt = gt - scene.start;
+    if (PT.DETAIL) PT.detailOn(ctx);
     ctx.save();
     const cam = cameraAt(scene, lt, project);
     applyCamera(ctx, cam);
-    if (PT.CINEMA) ctx.filter = 'blur(2px)'; // cinema depth of field: the world sits a little out of focus, actors stay sharp
-    PT.drawBG(ctx, scene.location, gt);
-    if (project.custom && project.custom.bg && project.custom.bg[scene.location]) project.custom.bg[scene.location](ctx, gt, lt);
-    ctx.filter = 'none';
+    if (PT.CINEMA) {
+      // cinema depth of field: draw the world onto its own layer, then blur that layer ONCE
+      // (setting ctx.filter while drawing blurred every shape separately: ~9 s a frame)
+      if (!BGL) BGL = mkCanvas(W, H);
+      const bx = BGL.getContext('2d'); bx.setTransform(1, 0, 0, 1, 0, 0); bx.clearRect(0, 0, W, H);
+      bx.setTransform(ctx.getTransform());
+      if (PT.DETAIL) PT.detailOn(bx);
+      PT.drawBG(bx, scene.location, gt);
+      if (project.custom && project.custom.bg && project.custom.bg[scene.location]) project.custom.bg[scene.location](bx, gt, lt);
+      if (PT.DETAIL) PT.detailOff(bx);
+      ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.filter = 'blur(2px)'; ctx.drawImage(BGL, 0, 0); ctx.filter = 'none'; ctx.restore();
+    } else {
+      PT.drawBG(ctx, scene.location, gt);
+      if (project.custom && project.custom.bg && project.custom.bg[scene.location]) project.custom.bg[scene.location](ctx, gt, lt);
+    }
     const tone = toneOf(project, scene);
     gradeWorld(ctx, tone);
     if (scene.ambient) drawAmbient(ctx, scene.ambient, gt);
@@ -541,6 +553,7 @@
       const d = lt - fx.t; if (d >= 0 && d <= (fx.dur || 0.5)) drawFX(ctx, fx, d);
     }
     ctx.restore();
+    if (PT.DETAIL) PT.detailOff(ctx);
     // screen-space fx
     // mood tint (multiply) eased in over moodIn seconds
     const mood = MOODS[scene.mood];
@@ -583,6 +596,7 @@
   // ---------- cinema finish: colour grade, bloom and film grain (under the captions and CTA) ----------
   let GRAIN = null, BLOOM = null;
   const mkCanvas = (w, h) => (typeof OffscreenCanvas !== 'undefined') ? new OffscreenCanvas(w, h) : Object.assign(document.createElement('canvas'), { width: w, height: h });
+  let BGL = null;
   function cinemaPost(ctx, t) {
     if (!GRAIN) {
       GRAIN = mkCanvas(256, 256);
@@ -714,7 +728,7 @@
   function renderFrame(ctx, project, t) {
     PT._heads = [];
     FLOW = project.flow !== false;
-    PT.CINEMA = project.look === 'cinema' && !PT.NOCINEMA; // lint.js sets NOCINEMA: layout does not depend on the grade
+    PT.CINEMA = (project.look === 'cinema' || project.look === 'rich') && !PT.NOCINEMA; PT.DETAIL = project.look === 'rich' && !PT.NOCINEMA; // lint.js sets NOCINEMA: layout does not depend on the grade
     ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
     const S = project.scenes, i = sceneAt(project, t), sc = S[i];

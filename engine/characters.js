@@ -101,7 +101,7 @@
   }
 
   function fillStroke(ctx, fill, lw) {
-    if (fill) { ctx.fillStyle = fill; ctx.fill(); if (CIN) shadeLast(ctx); }
+    if (fill) { ctx.fillStyle = fill; ctx.fill(); if (CIN && !(G.PT && G.PT.DETAIL)) shadeLast(ctx); }
     ctx.lineWidth = lw; ctx.strokeStyle = CIN ? INK_C : INK; ctx.stroke();
   }
   // cinema: soft key light from the top-left and a core shadow, clipped to the shape just filled
@@ -127,6 +127,76 @@
     }
   }
 
+
+  // ---------- RICH look (opt-in: project.look === 'rich'; Dec 2026 user request: "every colour has depth") ----------
+  // Turns on the cinema look AND gives every solid fill (characters, props, backgrounds) its own form shading:
+  // a key light from the top-left, a core shadow on the far side, soft inner-edge occlusion, warm bounce light
+  // along the bottom and a fine cloth/grain texture. Works by watching the path being built, so no draw code changes.
+  let TEX = null, SHADING = false, SKIP = null;
+  function texture(ctx) {
+    if (TEX !== null) return TEX;
+    try {
+      const c = (typeof OffscreenCanvas !== 'undefined') ? new OffscreenCanvas(48, 48) : document.createElement('canvas');
+      c.width = 48; c.height = 48; const x = c.getContext('2d');
+      x.fillStyle = '#ffffff'; x.fillRect(0, 0, 48, 48);
+      let s = 7; const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+      for (let i = 0; i < 260; i++) { const g = 150 + rnd() * 100; x.fillStyle = `rgb(${g},${g * 0.96},${g * 0.98})`; x.fillRect(rnd() * 48, rnd() * 48, 1 + rnd() * 1.6, 1 + rnd() * 1.6); }
+      x.strokeStyle = 'rgba(120,100,110,0.35)'; x.lineWidth = 1;
+      for (let i = -48; i < 48; i += 6) { x.beginPath(); x.moveTo(i, 0); x.lineTo(i + 48, 48); x.stroke(); }
+      TEX = ctx.createPattern(c, 'repeat');
+    } catch (e) { TEX = false; }
+    return TEX;
+  }
+  function solid(style) {
+    if (typeof style !== 'string') return false;
+    if (style.startsWith('rgba') || style.startsWith('hsla')) { const a = parseFloat(style.split(',')[3]); return !(a < 0.95); }
+    return true;
+  }
+  function depthShade(ctx, B, fill) {
+    const w = B.x1 - B.x0, h = B.y1 - B.y0; if (!(w > 0 && h > 0)) return;
+    const m = ctx.getTransform(), sc = Math.hypot(m.a, m.b);
+    if (Math.min(w, h) * sc < 9) return;                        // too small on screen to need it
+    SHADING = true; ctx.save(); ctx.clip();
+    const cx = B.x0 + w * 0.34, cy = B.y0 + h * 0.28, R = Math.max(w, h) * 0.95;
+    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, R);
+    g.addColorStop(0, 'rgba(255,251,238,0.40)'); g.addColorStop(0.32, 'rgba(255,251,238,0.08)');
+    g.addColorStop(0.62, 'rgba(70,30,60,0.06)'); g.addColorStop(1, 'rgba(38,14,40,0.42)');
+    ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = g; ctx.fillRect(B.x0 - 2, B.y0 - 2, w + 4, h + 4);
+    const b = ctx.createLinearGradient(0, B.y0 + h * 0.7, 0, B.y1);       // warm bounce light from the ground
+    b.addColorStop(0, 'rgba(255,190,150,0)'); b.addColorStop(1, 'rgba(255,190,150,0.16)');
+    ctx.fillStyle = b; ctx.fillRect(B.x0 - 2, B.y0 + h * 0.7, w + 4, h * 0.3 + 2);
+    const e = Math.min(w, h);                                               // soft inner-edge occlusion (two passes)
+    ctx.strokeStyle = 'rgba(40,16,36,0.10)'; ctx.lineWidth = e * 0.24; ctx.stroke();
+    ctx.lineWidth = e * 0.1; ctx.stroke();
+    const tx = fill !== SKIP && fill.toLowerCase() !== '#ffffff' ? texture(ctx) : null;
+    if (tx) { ctx.globalCompositeOperation = 'multiply'; ctx.globalAlpha = 0.22; ctx.fillStyle = tx; ctx.fillRect(B.x0, B.y0, w, h); }
+    ctx.restore(); SHADING = false;
+  }
+  function detailOn(ctx) {
+    if (ctx.__detail) return; const B = { x0: 1e9, y0: 1e9, x1: -1e9, y1: -1e9 }; ctx.__detail = B;
+    const add = (x, y) => { if (x < B.x0) B.x0 = x; if (y < B.y0) B.y0 = y; if (x > B.x1) B.x1 = x; if (y > B.y1) B.y1 = y; };
+    const P = Object.getPrototypeOf(ctx), w = (n, f) => { ctx[n] = function (...a) { f(a); return P[n].apply(ctx, a); }; };
+    w('beginPath', () => { B.x0 = B.y0 = 1e9; B.x1 = B.y1 = -1e9; });
+    w('moveTo', (a) => add(a[0], a[1])); w('lineTo', (a) => add(a[0], a[1]));
+    w('quadraticCurveTo', (a) => { add(a[0], a[1]); add(a[2], a[3]); });
+    w('bezierCurveTo', (a) => { add(a[0], a[1]); add(a[2], a[3]); add(a[4], a[5]); });
+    w('arc', (a) => { add(a[0] - a[2], a[1] - a[2]); add(a[0] + a[2], a[1] + a[2]); });
+    w('ellipse', (a) => { const r = Math.max(a[2], a[3]); add(a[0] - r, a[1] - r); add(a[0] + r, a[1] + r); });
+    w('rect', (a) => { add(a[0], a[1]); add(a[0] + a[2], a[1] + a[3]); });
+    w('roundRect', (a) => { add(a[0], a[1]); add(a[0] + a[2], a[1] + a[3]); });
+    ctx.fill = function (...a) {
+      const r = P.fill.apply(ctx, a);
+      if (!SHADING && !a.length && solid(ctx.fillStyle) && ctx.globalAlpha > 0.9 && ctx.globalCompositeOperation === 'source-over') depthShade(ctx, B, ctx.fillStyle);
+      return r;
+    };
+  }
+  function detailOff(ctx) {
+    if (!ctx.__detail) return;
+    for (const n of ['beginPath', 'moveTo', 'lineTo', 'quadraticCurveTo', 'bezierCurveTo', 'arc', 'ellipse', 'rect', 'roundRect', 'fill']) delete ctx[n];
+    delete ctx.__detail;
+  }
+
   function ellipse(ctx, x, y, rx, ry, rot) {
     ctx.beginPath(); ctx.ellipse(x, y, Math.abs(rx), Math.abs(ry), rot || 0, 0, Math.PI * 2);
   }
@@ -135,6 +205,7 @@
     CIN = !!(G.PT && G.PT.CINEMA); CUR_H = heightPx;
     const base = CAST[id]; if (!base) throw new Error('unknown character ' + id);
     const C = CIN ? Object.assign({}, base, CINEMA[id]) : base;
+    SKIP = C.skin;
     const P = Object.assign({}, DEF_POSE, poseIn || {});
     const F = Object.assign({}, FACES[P.face] || FACES.neutral);
     const H = heightPx * C.rel;
@@ -252,6 +323,11 @@
       ctx.beginPath(); ctx.rect(-hw / 2 + 1, shY + torsoH * 0.45, hw - 2, torsoH * 0.14); ctx.fill(); ctx.stroke();
     }
 
+    if (CIN && G.PT && G.PT.DETAIL && C.top) { // rich: knit ribbing along the hem
+      ctx.save(); ctx.lineWidth = lw * 0.45; ctx.strokeStyle = 'rgba(60,30,40,0.28)';
+      for (let k = -0.45; k <= 0.45; k += 0.075) { ctx.beginPath(); ctx.moveTo(k * sw, shY + torsoH * 0.88); ctx.lineTo(k * sw, shY + torsoH * 1.0); ctx.stroke(); }
+      ctx.restore();
+    }
     if (CIN) { // cinema: soft fabric folds
       ctx.lineCap = 'round'; ctx.lineWidth = lw * 0.55; ctx.strokeStyle = 'rgba(50,25,40,0.32)';
       for (const k of [-0.3, 0.05, 0.36]) {
@@ -384,10 +460,25 @@
           const ig = ctx.createRadialGradient(px, qy, ir * 0.15, px, qy, ir);
           ig.addColorStop(0, C.eyeHi || C.eye); ig.addColorStop(1, C.eye);
           ellipse(ctx, px, qy, ir, Math.min(ir, ry * 0.95)); ctx.fillStyle = ig; ctx.fill();
+          if (G.PT && G.PT.DETAIL) { // rich: darker limbal ring, radial fibres, lower glow
+            ellipse(ctx, px, qy, ir, Math.min(ir, ry * 0.95)); ctx.lineWidth = ir * 0.16; ctx.strokeStyle = 'rgba(25,20,40,0.55)'; ctx.stroke();
+            ctx.lineWidth = Math.max(0.6, ir * 0.04); ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+            for (let k = 0; k < 10; k++) { const a = k * 0.63; ctx.beginPath(); ctx.moveTo(px + Math.cos(a) * ir * 0.35, qy + Math.sin(a) * ir * 0.35); ctx.lineTo(px + Math.cos(a) * ir * 0.78, qy + Math.sin(a) * ir * 0.78); ctx.stroke(); }
+            ellipse(ctx, px, qy + ir * 0.42, ir * 0.5, ir * 0.22); ctx.fillStyle = 'rgba(255,255,255,0.22)'; P0fill(ctx);
+          }
           ellipse(ctx, px, qy, pr * 1.1, pr * 1.1); ctx.fillStyle = INK_C; ctx.fill();
           ellipse(ctx, px - ir * 0.34, qy - ir * 0.36, ir * 0.24, ir * 0.24); ctx.fillStyle = '#ffffff'; ctx.fill();
           ellipse(ctx, px + ir * 0.3, qy + ir * 0.32, ir * 0.1, ir * 0.1); ctx.fill();
         } else { ellipse(ctx, px, qy, pr, pr); ctx.fillStyle = INK; ctx.fill(); }
+      }
+      if (CIN && G.PT && G.PT.DETAIL) { // rich: soft lid shadow across the top of the eye white + lashes
+        ctx.save(); ellipse(ctx, ex, eyeY, rx, ry); ctx.clip();
+        const lg = ctx.createLinearGradient(0, eyeY - ry, 0, eyeY - ry * 0.2); lg.addColorStop(0, 'rgba(60,30,60,0.35)'); lg.addColorStop(1, 'rgba(60,30,60,0)');
+        ctx.fillStyle = lg; ctx.fillRect(ex - rx, eyeY - ry, rx * 2, ry); ctx.restore();
+        ctx.strokeStyle = INK_C; ctx.lineWidth = lw * 0.8; ctx.lineCap = 'round';
+        const sgn = side ? 1 : (i ? 1 : -1);
+        for (let k = 0; k < 2; k++) { const a = -1.15 - k * 0.32; const bx = ex + sgn * Math.cos(a) * rx * -1 * -1, by = eyeY + Math.sin(a) * ry;
+          ctx.beginPath(); ctx.moveTo(ex + sgn * rx * (0.55 + k * 0.25), eyeY - ry * (0.83 - k * 0.25)); ctx.lineTo(ex + sgn * rx * (0.85 + k * 0.3), eyeY - ry * (1.08 - k * 0.2)); ctx.stroke(); }
       }
       if (lid > 0.02) { // eyelid
         ctx.save(); ellipse(ctx, ex, eyeY, rx, ry); ctx.clip();
@@ -482,5 +573,6 @@
   }
 
   G.PT = G.PT || {};
-  Object.assign(G.PT, { INK, CAST, FACES, drawCharacter, ellipse, fillStroke, limb });
+  Object.assign(G.PT, { INK, CAST, FACES, drawCharacter, ellipse, fillStroke, limb, detailOn, detailOff });
+  function P0fill(ctx) { Object.getPrototypeOf(ctx).fill.call(ctx); }
 })(typeof window !== 'undefined' ? window : globalThis);
